@@ -99,7 +99,7 @@ model name (new weights, a new prompt template). Three defenses:
 ## What each entry was for, and whose
 
 Every entry records its **purpose**, as the client writing it says:
-`chunking` and `embedding` (the mbdr client), `chat` (the chat client, by
+`chunking` and `embedding` (`MbdrEmbedder`), `chat` (the chat client, by
 default), and whatever a caller names (a translator might say
 `translation`, a summarizer `summaries`). And
 its **owner**: `ResponseCache(..., owner="analyst")` records a name on

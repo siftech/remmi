@@ -6,8 +6,6 @@ An allowlist rather than a list of forbidden libraries: whatever library
 someone might reach for, if remmi doesn't declare it, remmi can't import it,
 and nothing built on remmi needs naming here. Imports through
 `importlib.import_module()` count too, when given a name in the call itself.
-(MbdrEmbedder imports mbdr's client from a list of names, installed
-separately: a client of a service, not a dependency.)
 """
 
 import ast

@@ -24,7 +24,6 @@ from __future__ import annotations
 
 import base64
 import logging
-import threading
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -32,7 +31,8 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from .client import Progress, ServiceClient
+from .client import Progress
+from .embeddings import _service
 
 if TYPE_CHECKING:
     from .embeddings import MbdrEmbedder
@@ -203,27 +203,6 @@ def chunk_texts(
     results = [_chunked(found[index]) for index in range(len(texts))]
     info = found[0]["info"]
     return results, ChunkingInfo(info["chunker"], info["model"], info.get("vectors"))
-
-
-# ------------------------------------------------------------- the service
-
-
-def _service(embedder: MbdrEmbedder) -> ServiceClient:
-    """The embedder's client for mbdr's JSON endpoints (/chunk, /info),
-    made once: retries, timeouts, and mbdr's messages on failure."""
-    with _creating:
-        service = embedder.__dict__.get("_json_service")
-        if service is None:
-            service = ServiceClient(
-                embedder.url,
-                timeout=(10.0, embedder.timeout),
-                label="mbdr",
-            )
-            embedder.__dict__["_json_service"] = service
-    return service
-
-
-_creating = threading.Lock()
 
 
 def _limits(embedder: MbdrEmbedder) -> dict[str, Any]:

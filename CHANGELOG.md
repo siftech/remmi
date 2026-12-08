@@ -8,6 +8,29 @@ break things, so such entries start with **Breaking:** and say what to change.
 
 ## Unreleased
 
+## 0.20.0 (2026-12-07)
+
+remmi needs nothing of mbdr's installed.
+
+### Changed
+
+- `MbdrEmbedder.embed` speaks mbdr's `/embed` protocol itself, as `chunk`
+  already spoke `/chunk`: the framed binary stream read straight into one
+  matrix as each batch arrives, more than `request_rows` texts as several
+  requests into the same matrix, and the stream's errors (a server error
+  mid-stream, a stream cut short, fewer rows than declared) as `ServiceError`.
+  Requests now go through `ServiceClient`, so they get its retries and
+  pacing, like every remmi client's. `pip install mbdr` is no longer needed.
+- The boundary test allows no exceptions: remmi imports only what it
+  declares.
+
+### Removed
+
+- **Breaking:** `BedderEmbedder`, `MbdrEmbedder`'s old name, without the
+  deprecation period 0.19.0 announced (nothing outside SIFT used it): use
+  `MbdrEmbedder`. With it go the fallback to the old `bedder.client`, and
+  remmi's use of mbdr's client altogether (see above).
+
 ## 0.19.1 (2026-12-07)
 
 remmi names none of the libraries built on it. No change to remmi's code.

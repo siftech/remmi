@@ -232,13 +232,15 @@ embedder = MbdrEmbedder(url, task="fact_checking")  # once, shared
 matrix, info = embedder.embed(["Who shelled the dam?"], kind="query")
 ```
 
-`MbdrEmbedder` wraps [mbdr](https://github.com/siftech/mbdr)'s client
-(`pip install mbdr`) rather than depending on it: the client is imported
-only when texts are first sent, and mbdr's errors arrive as `ServiceError`.
+`MbdrEmbedder` speaks [mbdr](https://github.com/siftech/mbdr)'s HTTP
+protocol itself, so nothing of mbdr's is installed: vectors stream back as
+mbdr's framed binary, read straight into one matrix as each batch arrives
+(no JSON, one allocation), and large requests go as several, into the same
+matrix. Requests get `ServiceClient`'s retries and pacing, and mbdr's
+errors, mid-stream ones included, arrive as `ServiceError`.
 Another host subclasses `Embedder`, providing `embed`. Domains add their
 conveniences on top (embedding a whole corpus straight from its text
-store, say). `BedderEmbedder`, the old name from when mbdr was called
-bedder, still works, with a `DeprecationWarning`, until remmi 0.21.
+store, say).
 
 ## Chunking (`MbdrEmbedder.chunk`)
 

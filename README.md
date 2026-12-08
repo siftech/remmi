@@ -18,7 +18,7 @@ catalogs, news), each giving its answers in one shape.
 
 ```bash
 pip install remmi                  # the clients; the base needs only requests
-pip install "remmi[embeddings]"    # NumPy, for embeddings (and mbdr's client: pip install mbdr)
+pip install "remmi[embeddings]"    # NumPy, for embeddings (mbdr, and your own hosts)
 pip install "remmi[rdf]"           # rdflib, for linked data in Turtle, RDF/XML, JSON-LD
 pip install "remmi[news]"          # trafilatura, for full news articles
 pip install "remmi[frames]"        # pandas, for DataFrames (space catalogs, statements)

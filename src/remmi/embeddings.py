@@ -5,26 +5,24 @@
     embedder = MbdrEmbedder("https://mbdr.example", task="retrieval")
     matrix, info = embedder.embed(["a text", "another"], kind="query")
 
-Needs NumPy (`pip install 'remmi[embeddings]'`), and for MbdrEmbedder
-mbdr's client (`pip install mbdr`; https://github.com/siftech/mbdr). The
-client is imported only when an embedder first sends texts, so remmi
-doesn't depend on it.
+Needs NumPy (`pip install 'remmi[embeddings]'`), and nothing of mbdr's:
+MbdrEmbedder speaks mbdr's HTTP protocol itself, its framed binary
+vectors included (see "mbdr's wire protocol" below).
 """
 
 from __future__ import annotations
 
-import importlib
 import json
 import logging
+import struct
 import threading
-import warnings
-from collections.abc import Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import asdict, dataclass
 from typing import Any
 
 import numpy as np
 
-from .client import Progress, ServiceError
+from .client import Progress, ServiceClient, ServiceError
 
 logger = logging.getLogger("remmi")
 
@@ -85,10 +83,11 @@ class MbdrEmbedder(Embedder):
     (https://github.com/siftech/mbdr), which also chunks texts (chunk).
 
     One per endpoint and task, created once and shared, like ChatClient: it
-    keeps connections open per thread and holds no per-request state.
-    Requests over `request_rows` texts go through mbdr's embed_corpus
-    (several requests, one matrix); smaller ones stream in one request.
-    mbdr's errors come back as ServiceError, like every remmi client's.
+    holds no per-request state. Vectors stream back as mbdr's framed binary,
+    read straight into one matrix; more than `request_rows` texts go as
+    several requests into the same matrix. Requests go through a
+    ServiceClient (retries, pacing), and mbdr's errors, mid-stream ones
+    too, come back as ServiceError, like every remmi client's.
     """
 
     def __init__(
@@ -111,7 +110,6 @@ class MbdrEmbedder(Embedder):
         self.dtype = dtype
         self.request_rows = request_rows
         self.timeout = timeout
-        self._local = threading.local()
 
     def __repr__(self) -> str:
         return f"{type(self).__name__}({self.url!r}, task={self.task!r})"
@@ -271,34 +269,47 @@ class MbdrEmbedder(Embedder):
         task: str | None,
         progress: Progress | None,
     ) -> tuple[np.ndarray, EmbeddingInfo]:
-        """Embed texts by asking the server (see embed)."""
-        client = _mbdr()
-        requests = importlib.import_module("requests")  # mbdr's own transport
-        options = dict(url=self.url, dim=self.dim, dtype=self.dtype, task=task)
-        try:
-            if len(texts) > self.request_rows:
-                matrix, meta = client.embed_corpus(
-                    texts,
-                    request_rows=self.request_rows,
-                    progress=progress,
-                    kind=kind,
-                    timeout=self.timeout,
-                    **options,
-                )
-            else:
-                matrix, meta = self._one_request(client, texts, kind, progress, options)
-        except client.EmbedError as error:
-            raise ServiceError(f"{self.url}: {error}") from error
-        except requests.RequestException as error:  # e.g. no connection
-            raise ServiceError(f"{self.url}: {type(error).__name__}") from error
+        """Embed texts by asking the server (see embed): `request_rows` texts
+        per request, every block written in place in one matrix, allocated
+        once the first reply says its width."""
+        service = _service(self)
+        matrix, first, done = None, None, 0
+        for start in range(0, len(texts), self.request_rows):
+            part = texts[start : start + self.request_rows]
+            for meta, index, block in _embed_stream(
+                service,
+                part,
+                kind=kind,
+                task=task,
+                dtype=self.dtype,
+                dim=self.dim,
+            ):
+                if matrix is None:
+                    first = meta
+                    matrix = np.empty((len(texts), meta.dim), dtype=block.dtype)
+                elif (meta.model, meta.dim) != (first.model, first.dim):
+                    raise ServiceError(
+                        f"{self.url}: the server changed model or width between "
+                        f"requests: {first.model}/{first.dim} to "
+                        f"{meta.model}/{meta.dim}",
+                    )
+                row = start + index
+                matrix[row : row + len(block)] = block
+                done += len(block)
+                if progress is not None:
+                    progress(done, len(texts))
+        if matrix is None or done != len(texts):
+            raise ServiceError(
+                f"{self.url}: {done:,} vectors came back for {len(texts):,} texts",
+            )
         info = EmbeddingInfo(
-            model=meta.model,
-            prompt=meta.prompt,
+            model=first.model,
+            prompt=first.prompt,
             kind=kind,
             task=task,
-            dim=meta.dim,
-            dtype=meta.dtype,
-            normalized=meta.normalized,
+            dim=first.dim,
+            dtype=first.dtype,
+            normalized=first.normalized,
         )
         logger.debug(
             "embedded %s texts with %s (%s)",
@@ -308,73 +319,158 @@ class MbdrEmbedder(Embedder):
         )
         return matrix, info
 
-    def _one_request(
-        self,
-        client: Any,
-        texts: list[str],
-        kind: str,
-        progress: Progress | None,
-        options: dict[str, Any],
-    ) -> tuple[np.ndarray, Any]:
-        """One streamed request, assembled like mbdr's embed() does, but
-        keeping the response's metadata (embed() returns only the matrix)."""
-        matrix, meta, done = None, None, 0
-        for meta, index, block in client.embed_stream(
-            texts,
-            kind=kind,
-            timeout=self.timeout,
-            session=self._session(),
-            **options,
-        ):
-            if matrix is None:
-                matrix = np.empty((meta.count, meta.dim), dtype=block.dtype)
-            matrix[index : index + len(block)] = block
-            done += len(block)
-            if progress is not None:
-                progress(done, meta.count)
-        if matrix is None:
-            raise ServiceError(f"{self.url}: the stream ended with no vectors")
-        return matrix, meta
 
-    def _session(self) -> Any:
-        session = getattr(self._local, "session", None)
-        if session is None:
-            requests = importlib.import_module("requests")
-            session = self._local.session = requests.Session()
-        return session
+def _service(embedder: MbdrEmbedder) -> ServiceClient:
+    """The embedder's client for mbdr's endpoints (/embed, /chunk, /info),
+    made once: retries, pacing, timeouts, and mbdr's messages on failure."""
+    with _creating:
+        service = embedder.__dict__.get("_service")
+        if service is None:
+            service = ServiceClient(
+                embedder.url,
+                timeout=(10.0, embedder.timeout),
+                label="mbdr",
+            )
+            embedder.__dict__["_service"] = service
+    return service
 
 
-class BedderEmbedder(MbdrEmbedder):
-    """MbdrEmbedder's old name, from when mbdr was called bedder. Deprecated:
-    it warns, and goes away in remmi 0.21."""
-
-    def __init__(self, url: str, **options: Any) -> None:
-        warnings.warn(
-            "BedderEmbedder is now MbdrEmbedder (bedder was renamed mbdr); "
-            "the old name goes away in remmi 0.21",
-            DeprecationWarning,
-            stacklevel=2,  # point at the caller, not here
-        )
-        super().__init__(url, **options)
+_creating = threading.Lock()
 
 
-# Where mbdr's client may be installed: its own name first, then its name
-# from before the rename, so an environment that still has the old client
-# keeps working until it moves to mbdr. (The old name goes with
-# BedderEmbedder.) Both have the same interface.
-_CLIENT_MODULES = ("mbdr.client", "bedder.client")
+# ------------------------------------------------------ mbdr's wire protocol
+#
+# /embed answers with headers declaring the vectors' width, dtype, and count,
+# then a body of frames: <uint32 batch index><uint32 row count>, little-
+# endian, followed by count x dim rows (C order). A count of 0 ends the
+# stream; 0xFFFFFFFF is an error, followed by <uint32 length> and a UTF-8
+# message. Mirrored from mbdr's protocol.py, so remmi needs nothing of mbdr's
+# installed; the binary frames, not JSON, are what make large batches fast.
+
+_FRAME_HEADER = struct.Struct("<II")  # batch index, rows
+_ERROR_LENGTH = struct.Struct("<I")  # bytes of the error's message
+_END_ROWS = 0
+_ERROR_ROWS = 0xFFFFFFFF
+_READ_SIZE = 1 << 20  # bytes asked of the connection at a time
 
 
-def _mbdr() -> Any:
-    for name in _CLIENT_MODULES:
+@dataclass(frozen=True)
+class _StreamMeta:
+    """What an /embed reply's headers declare."""
+
+    model: str
+    prompt: str
+    dim: int
+    dtype: str
+    count: int
+    normalized: bool
+
+    @classmethod
+    def from_headers(cls, headers: Any, url: str) -> _StreamMeta:
         try:
-            return importlib.import_module(name)
-        except ImportError:
-            continue
-    raise ImportError(
-        "MbdrEmbedder needs mbdr's client: pip install mbdr "
-        "(https://github.com/siftech/mbdr)",
+            return cls(
+                model=headers["X-Embed-Model"],
+                prompt=headers["X-Embed-Prompt"],
+                dim=int(headers["X-Embed-Dim"]),
+                dtype=headers["X-Embed-Dtype"],
+                count=int(headers["X-Embed-Count"]),
+                normalized=headers["X-Embed-Normalized"] == "true",
+            )
+        except (KeyError, ValueError) as error:
+            raise ServiceError(
+                f"{url}: not an mbdr /embed reply (missing or bad {error})",
+            ) from error
+
+
+class _Bytes:
+    """Exact-length reads over a response's byte pieces, however the network
+    happened to split them."""
+
+    def __init__(self, pieces: Iterable[bytes]) -> None:
+        self._pieces = iter(pieces)
+        self._buffer = bytearray()
+
+    def read(self, size: int) -> bytes | None:
+        """`size` bytes, or None if the stream ends before them."""
+        while len(self._buffer) < size:
+            piece = next(self._pieces, None)
+            if piece is None:
+                return None
+            self._buffer += piece
+        taken = bytes(self._buffer[:size])
+        del self._buffer[:size]
+        return taken
+
+
+def _embed_stream(
+    service: ServiceClient,
+    texts: list[str],
+    *,
+    kind: str,
+    task: str | None,
+    dtype: str,
+    dim: int | None,
+) -> Iterator[tuple[_StreamMeta, int, np.ndarray]]:
+    """One /embed request: (meta, row index, block) for each batch of vectors
+    as it arrives. Raises ServiceError for a server error mid-stream, a stream
+    cut short, or a row count unlike the one declared."""
+    body: dict[str, Any] = {"texts": texts, "kind": kind, "dtype": dtype}
+    if task is not None:
+        body["task"] = task
+    if dim is not None:
+        body["dim"] = dim
+    url = service.url("embed")
+    # Never from a cache, nor retried once it's begun: the stream is read once.
+    response = service.request(
+        "POST",
+        "embed",
+        json=body,
+        stream=True,
+        expect="response",
+        use_cache=False,
     )
+    try:
+        meta = _StreamMeta.from_headers(response.headers, url)
+        row_type = np.dtype(meta.dtype)
+        row_bytes = meta.dim * row_type.itemsize
+        stream = _Bytes(response.iter_content(chunk_size=_READ_SIZE))
+        received = 0
+        while True:
+            header = stream.read(_FRAME_HEADER.size)
+            if header is None:
+                raise ServiceError(f"{url}: the stream ended after {received} rows")
+            index, rows = _FRAME_HEADER.unpack(header)
+            if rows == _ERROR_ROWS:
+                raise ServiceError(
+                    f"{url}: failed after {received} rows: {_error_message(stream)}",
+                )
+            if rows == _END_ROWS:
+                if received != meta.count:
+                    raise ServiceError(
+                        f"{url}: the stream ended at {received} rows of "
+                        f"{meta.count} declared",
+                    )
+                return
+            payload = stream.read(rows * row_bytes)
+            if payload is None:
+                raise ServiceError(f"{url}: the stream ended mid-batch")
+            block = np.frombuffer(payload, dtype=row_type).reshape(rows, meta.dim)
+            received += rows
+            yield meta, index, block
+    finally:
+        response.close()
+
+
+def _error_message(stream: _Bytes) -> str:
+    """An error frame's message: its length, then that many UTF-8 bytes."""
+    length = stream.read(_ERROR_LENGTH.size)
+    if length is None:
+        return "(the stream ended before the server's message)"
+    (size,) = _ERROR_LENGTH.unpack(length)
+    message = stream.read(size)
+    if message is None:
+        return "(the stream ended mid-message)"
+    return message.decode("utf-8", "replace")
 
 
 # ------------------------------------------------------------- the cache

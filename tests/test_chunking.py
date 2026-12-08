@@ -58,7 +58,7 @@ def reply(texts, version=VERSION, vectors=None, **extra):
 def embedder_with(*replies, cache=None):
     embedder = MbdrEmbedder("https://mbdr.example", cache=cache)
     service, session, _ = client_with(*replies)
-    embedder.__dict__["_json_service"] = service
+    embedder.__dict__["_service"] = service
     return embedder, session
 
 
