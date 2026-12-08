@@ -1,0 +1,166 @@
+[build-system]
+# 2.2: license as an SPDX expression, and license-files (PEP 639)
+requires = ["poetry-core>=2.2"]
+build-backend = "poetry.core.masonry.api"
+
+[project]
+name = "remmi"
+version = "0.19.0"
+description = "Remote model interface: clients for models and other remote services, with shared machinery for retries, politeness, and batching."
+readme = "README.md"
+requires-python = ">=3.11"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]  # in the wheel's dist-info/licenses
+authors = [
+    { name = "Scott Friedman" },  # no email: PyPI shows it publicly
+]
+keywords = [
+    "llm",
+    "chat",
+    "embeddings",
+    "mcp",
+    "wikidata",
+    "sparql",
+    "linked-data",
+    "knowledge-graph",
+    "satellites",
+    "news",
+    "rate-limiting",
+]
+# No License :: classifier: PEP 639 replaces them with the license field.
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Internet :: WWW/HTTP",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+]
+dependencies = [
+    "requests>=2.28",
+]
+
+[project.optional-dependencies]
+embeddings = [
+    "numpy>=1.24",
+]
+# Linked data in Turtle, RDF/XML, or JSON-LD (N-Triples needs nothing).
+rdf = [
+    "rdflib>=7.0",
+]
+# Full news articles: main text extracted from pages (feeds need nothing).
+news = [
+    "trafilatura>=2.0",
+]
+# DataFrames: the space catalogs' frames and a pull's statements_frame.
+frames = [
+    "pandas>=2.0",
+]
+# Everything above, for apps that would rather not choose.
+all = [
+    "numpy>=1.24",
+    "rdflib>=7.0",
+    "trafilatura>=2.0",
+    "pandas>=2.0",
+]
+
+# Shown in PyPI's sidebar.
+[project.urls]
+Homepage = "https://github.com/siftech/remmi"
+Repository = "https://github.com/siftech/remmi"
+Documentation = "https://github.com/siftech/remmi#readme"
+Issues = "https://github.com/siftech/remmi/issues"
+Changelog = "https://github.com/siftech/remmi/blob/main/CHANGELOG.md"
+
+[tool.poetry]
+packages = [{ include = "remmi", from = "src" }]
+
+# Development tools: installed by `poetry install`, never by apps using remmi.
+[tool.poetry.group.dev.dependencies]
+black = ">=24.0"
+ruff = ">=0.6"
+pytest = ">=8.0"
+poethepoet = ">=0.29"
+numpy = ">=1.24"  # the embeddings tests
+pandas = ">=2.0"  # the frames tests (statements_frame and the catalogs' frames)
+
+# One command for everything: poetry run poe check
+[tool.poe.tasks]
+format = "black src tests tools"  # rewrite formatting in place
+format-check = "black --check --diff src tests tools"
+lint = "ruff check src tests tools"
+lint-fix = "ruff check --fix src tests tools"
+test = "pytest"
+check = ["format-check", "lint", "test"]
+release = ["require-clean", "require-changelog", "check", "tag"]  # all, then tag
+
+[tool.poe.tasks.require-clean]
+help = "Fail unless everything is committed, so checks and tags see the same files"
+shell = """
+if [ -n "$(git status --porcelain)" ]; then
+  echo "Uncommitted changes: commit or stash them first, so the tag matches what was checked." >&2
+  git status --short >&2
+  exit 1
+fi
+"""
+
+[tool.poe.tasks.archive]
+help = "Pack the last commit as ../<repository>.zip, for sending"
+shell = '''
+top=$(git rev-parse --show-toplevel)
+name=$(basename "$top")
+if [ -n "$(git status --porcelain)" ]; then
+  echo "Note: uncommitted changes aren't in the archive (it holds the last commit):" >&2
+  git status --short >&2
+fi
+git -C "$top" archive --format=zip HEAD -o "$top/../$name.zip"
+echo "Wrote $(cd "$top/.." && pwd)/$name.zip"
+'''
+
+[tool.poe.tasks.require-changelog]
+help = "Fail unless CHANGELOG.md has a section for pyproject.toml's version"
+shell = '''
+version=$(poetry version -s)
+if ! grep -Eq "^## $version( |\$)" CHANGELOG.md; then
+  echo "CHANGELOG.md has no section for $version: rename \"Unreleased\" to \"$version (YYYY-MM-DD)\", with a new, empty \"Unreleased\" above it." >&2
+  exit 1
+fi
+'''
+
+[tool.poe.tasks.tag]
+help = "Tag this commit with pyproject.toml's version (v0.1.0)"
+sequence = [
+  "require-clean",
+  "require-changelog",
+  { shell = """
+version=$(poetry version -s)
+git tag -a "v$version" -m "Release $version"
+echo "Tagged v$version; publish it with: git push --follow-tags"
+""" },
+]
+
+[tool.black]
+line-length = 88
+target-version = ["py311"]
+
+[tool.ruff]
+line-length = 88
+target-version = "py311"
+src = ["src", "tests", "tools"]  # first-party imports, for import sorting
+
+[tool.ruff.lint]
+# pycodestyle errors and warnings, pyflakes, import order, bugbear, pyupgrade.
+select = ["E", "F", "W", "I", "B", "UP"]
+ignore = ["E501"]  # line length: black's job
+
+[tool.ruff.lint.per-file-ignores]
+# Tests import after pytest.importorskip, which skips when a dependency is missing.
+"tests/*" = ["E402"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

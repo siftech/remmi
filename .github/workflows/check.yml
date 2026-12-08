@@ -1,0 +1,44 @@
+# Format, lint, and tests on every push and pull request: the same
+# `poe check` as locally, on each Python remmi supports, with every extra
+# installed so the tests that need one run rather than skip. Then the wheel,
+# built and checked as the publish workflow does, and installed on its own,
+# with no extras, to show the base needs nothing optional.
+name: Check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python-version }}
+      - run: pip install "poetry>=2.2"
+      - run: poetry install --all-extras
+      - run: poetry run poe check
+
+  wheel:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install "poetry>=2.2" twine
+      - run: poetry build
+      - run: python tools/check_dist.py dist
+      - run: twine check --strict dist/*
+      - name: The base installs and imports without any extra
+        run: |
+          python -m venv /tmp/bare
+          /tmp/bare/bin/pip install dist/*.whl
+          /tmp/bare/bin/python -c "import remmi, remmi.knowledge, remmi.space, remmi.news, remmi.orgs, remmi.geo; print(remmi.__version__)"
