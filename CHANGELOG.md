@@ -8,6 +8,18 @@ break things, so such entries start with **Breaking:** and say what to change.
 
 ## Unreleased
 
+## 0.19.1 (2026-12-07)
+
+remmi names none of the libraries built on it. No change to remmi's code.
+
+### Changed
+
+- `tests/test_boundary.py` checks that remmi imports only the standard
+  library and what `pyproject.toml` declares (an allowlist), rather than
+  naming the libraries it must not import.
+- The README's development notes and the changelog's history describe
+  those libraries generically.
+
 ## 0.19.0 (2026-12-07)
 
 Ready for public release on GitHub (`siftech/remmi`) and PyPI, under the
@@ -373,7 +385,7 @@ A logo. No change to remmi's code.
 
 - Chunking logs its plan before sending (at INFO, on the "remmi" logger): how
   many texts the cache answered, how many it sends in how many requests, and
-  the limits shaping the requests. Shown by psymon's `verbose()`.
+  the limits shaping the requests.
 
 ## 0.6.0 (2026-11-08)
 

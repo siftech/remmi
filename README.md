@@ -144,8 +144,9 @@ Tools are in Poetry's `dev` group, so apps depending on remmi never install
 them. The tests run without a network: services are stand-ins that answer with
 scripted replies.
 
-remmi must not import sifti or any domain library built on it:
-`tests/test_boundary.py` fails if it does.
+remmi imports only the standard library and what its `pyproject.toml`
+declares, so it has no interface and depends on nothing built on it:
+`tests/test_boundary.py` fails if it imports anything else.
 
 ## Releases
 

@@ -5,7 +5,7 @@ build-backend = "poetry.core.masonry.api"
 
 [project]
 name = "remmi"
-version = "0.19.0"
+version = "0.19.1"
 description = "Remote model interface: clients for models and other remote services, with shared machinery for retries, politeness, and batching."
 readme = "README.md"
 requires-python = ">=3.11"
