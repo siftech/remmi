@@ -8,6 +8,19 @@ break things, so such entries start with **Breaking:** and say what to change.
 
 ## Unreleased
 
+## 0.20.1 (2026-12-08)
+
+The first release after remmi reached PyPI. No change to remmi's code.
+
+### Added
+
+- The README's PyPI badge, with the latest version.
+
+### Changed
+
+- The README's Python badge reads the supported versions from PyPI (the
+  classifiers), in place of `pyproject.toml` on GitHub.
+
 ## 0.20.0 (2026-12-07)
 
 remmi needs nothing of mbdr's installed.
