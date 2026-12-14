@@ -3,6 +3,7 @@
 
     wikidata = WikidataSource(user_agent="my-app/1.0 (you@example.org)", cache=cache)
     pulled = wikidata.pull(["Q42"], languages=["en", "zh"])
+    found = wikidata.search("Douglas Adams")  # Stubs, best first, to pull from
     rows = wikidata.sparql("SELECT ?item WHERE { ?item wdt:P31 wd:Q5 } LIMIT 10")
 
 Entities come from the entity API, 50 per request, with the parts and
@@ -10,7 +11,8 @@ languages asked for. Stubs take two requests per batch: labels and
 descriptions from the entity API, types (P31 and P279, best rank) from one
 SPARQL query, since the API can't return only some properties' statements.
 Properties come with their labels and datatypes. Calendars and the Earth
-(as a coordinate's globe) are never fetched.
+(as a coordinate's globe) are never fetched. A search (wbsearchentities)
+gives Stubs, best first, its replies kept for a day.
 
 Wikimedia's etiquette, followed: a descriptive User-Agent is required (a
 WikidataSource without one refuses to start); API requests go one at a time
@@ -27,7 +29,9 @@ import re
 from collections.abc import Sequence
 from decimal import Decimal, InvalidOperation
 from typing import Any
+from urllib.parse import urlencode
 
+from ..cache import TimedReplies
 from ..client import ServiceClient, ServiceError, _retry_after, batched
 from .model import Entity, PropertyInfo, Reference, Statement, Stub, best_rank
 from .rdf import bindings
@@ -69,6 +73,8 @@ OSM_RELATION_ID = "P402"  # a place's OpenStreetMap relation
 OSM_RELATION = "https://www.openstreetmap.org/relation/"
 
 API_BATCH = 50  # the entity API's limit per request
+SEARCH_LIMIT = 50  # wbsearchentities' most results per request
+SEARCH_MAX_AGE = 86400.0  # a search's reply kept a day: results change
 QUERY_BATCH = 200  # ids per types query
 _ID = re.compile(r"^(?:wd:)?([QPL]\d+(?:-[FS]\d+)?)$")
 
@@ -234,6 +240,68 @@ class WikidataSource(KnowledgeSource):
             if number.isdigit():
                 found.add(Resource(OSM_RELATION + number))
         return found
+
+    def search(
+        self,
+        text: str,
+        *,
+        language: str = "en",
+        type: str = "item",
+        limit: int = 10,
+        types: bool = False,
+        max_age: float = SEARCH_MAX_AGE,
+    ) -> list[Stub]:
+        """Entities whose labels or aliases match text, best first, as
+        Wikidata's own search finds them (wbsearchentities): Stubs, each
+        with its label and description in language (or Wikidata's fallback
+        for it), to tell them apart and pull the one meant. One request.
+
+        type: "item", or "property" ("launch date" finds the property), or
+        Wikidata's other entity types. limit: at most this many (up to 50).
+        types: each item's types too (best-rank P31 and P279), from one
+        query-service request for them all. max_age: seconds a reply is kept
+        in the cache (a day), since search results change as Wikidata does.
+        """
+        wanted = text.strip()
+        if not wanted:
+            return []
+        params = {
+            "action": "wbsearchentities",
+            "search": wanted,
+            "language": language,
+            "uselang": language,
+            "type": type,
+            "limit": str(max(1, min(limit, SEARCH_LIMIT))),
+            "format": "json",
+        }
+
+        def fetch() -> str:
+            return json.dumps(self._api_get(params))
+
+        address = f"{self._api.base_url}?{urlencode(sorted(params.items()))}"
+        if self.cache is None:
+            reply = json.loads(fetch())
+        else:
+            replies = TimedReplies(
+                self.cache, "Wikidata API", kind="search", purpose="knowledge search"
+            )
+            replies.clock = self._clock
+            reply = json.loads(replies.get(address, max_age, fetch))
+        found = [
+            _search_stub(hit) for hit in reply.get("search") or [] if hit.get("id")
+        ]
+        if not types:
+            return found
+        typed = self._types([stub.resource for stub in found])
+        return [
+            Stub(
+                stub.resource,
+                labels=stub.labels,
+                descriptions=stub.descriptions,
+                types=tuple(typed.get(stub.resource, ())),
+            )
+            for stub in found
+        ]
 
     def sparql(self, query: str) -> list[dict[str, Value]]:
         """A SPARQL query's rows from the query service, each {variable:
@@ -442,6 +510,25 @@ def _snaks(
         parse_snak(snak)
         for prop in (order or list(snaks))
         for snak in snaks.get(prop, [])
+    )
+
+
+def _search_stub(hit: dict[str, Any]) -> Stub:
+    """One wbsearchentities result as a Stub: its label and description as
+    displayed (in the language asked, or the fallback Wikidata chose, under
+    that language's code), else as given."""
+    display = hit.get("display") or {}
+    texts: dict[str, dict[str, str]] = {"label": {}, "description": {}}
+    for part in texts:
+        shown = display.get(part) or {}
+        if shown.get("value"):
+            texts[part][shown.get("language") or ""] = shown["value"]
+        elif hit.get(part):
+            texts[part][""] = hit[part]
+    return Stub(
+        Resource(ENTITY + hit["id"]),
+        labels=texts["label"],
+        descriptions=texts["description"],
     )
 
 

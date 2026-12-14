@@ -118,6 +118,7 @@ wikidata = WikidataSource(
     cache=ResponseCache(),
 )
 pulled = wikidata.pull(["Q42", "Q7186"], languages=["en", "zh"])
+found = wikidata.search("Douglas Adams")  # Stubs, best first
 rows = wikidata.sparql("SELECT ?item WHERE { ?item wdt:P31 wd:Q5 } LIMIT 10")
 ```
 
@@ -130,6 +131,14 @@ rows = wikidata.sparql("SELECT ?item WHERE { ?item wdt:P31 wd:Q5 } LIMIT 10")
   entity API, and types (best-rank P31 and P279) from one query-service query
   per 200 ids, since the API can't return only some properties' statements.
 - **Properties** come with their labels and datatypes.
+- **`search(text, language="en", type="item", limit=10, types=False)`:**
+  Wikidata's own search (`wbsearchentities`), one request: the entities
+  whose labels or aliases match, best first, as Stubs with their label and
+  description, to tell them apart and pull the one meant. `type="property"`
+  finds properties ("date of birth" is P569). `types=True` adds each item's
+  types from one query-service request. Replies are kept in the cache for a
+  day (`max_age=`), keyed by what's asked and never by the User-Agent, so a
+  recorded search replays for anyone.
 - **Never fetched:** the Gregorian and Julian calendars and the Earth (as a
   coordinate's globe).
 - **`same_as`:** the English Wikipedia article's DBpedia resource; exact

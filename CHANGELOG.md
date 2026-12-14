@@ -8,6 +8,20 @@ break things, so such entries start with **Breaking:** and say what to change.
 
 ## Unreleased
 
+## 0.21.0 (2026-12-14)
+
+Wikidata can be searched.
+
+### Added
+
+- `WikidataSource.search(text, language=, type=, limit=, types=, max_age=)`:
+  Wikidata's own search (`wbsearchentities`), as Stubs best first, each with
+  its label and description (in the language asked, or Wikidata's fallback
+  for it). `type="property"` finds properties; `types=True` adds items'
+  types from one query-service request. Up to 50 results, one request, with
+  `maxlag` as for every API request. Replies are kept in the cache for a day,
+  keyed by what's asked, never by the User-Agent.
+
 ## 0.20.1 (2026-12-08)
 
 The first release after remmi reached PyPI. No change to remmi's code.

@@ -98,7 +98,7 @@ store, say).
 
 - **`remmi.knowledge`:** knowledge sources in one shape: typed values,
   entities with ranked statements, qualifiers, and references, and pulls whose
-  neighbors resolve within caps. `WikidataSource`, `SparqlSource` for any
+  neighbors resolve within caps. `WikidataSource` (with search), `SparqlSource` for any
   endpoint (with a DBpedia preset), and `LinkedDataSource` for any IRI with RDF
   behind it. See [docs/KNOWLEDGE.md](https://github.com/siftech/remmi/blob/main/docs/KNOWLEDGE.md).
 - **`remmi.space`:** `CelesTrakClient` and `SpaceTrackClient`: orbital

@@ -186,13 +186,67 @@ STUBS = {
     "Q5375741": "Encyclopædia Britannica",
     "Q11573": "metre",
 }
-TYPES = {"Q691283": ["Q2385804"], "Q5": ["Q154954"], "Q5375741": ["Q5292"]}
+TYPES = {
+    "Q691283": ["Q2385804"],
+    "Q5": ["Q154954"],
+    "Q5375741": ["Q5292"],
+    "Q28421831": ["Q5"],  # a search's second result
+}
 PROPERTIES = {
     "P31": "wikibase-item",
     "P69": "wikibase-item",
     "P580": "time",
     "P248": "wikibase-item",
 }
+
+
+# wbsearchentities' results, as its documentation shows them: by type,
+# best first. The second item's description is shown in the fallback
+# language Wikidata chose (en-gb), the property's only plainly.
+SEARCH_RESULTS = {
+    "item": [
+        {
+            "id": "Q42",
+            "concepturi": WD + "Q42",
+            "label": "Douglas Adams",
+            "description": "English writer",
+            "display": {
+                "label": {"value": "Douglas Adams", "language": "en"},
+                "description": {"value": "English writer", "language": "en"},
+            },
+            "match": {"type": "label", "language": "en", "text": "Douglas Adams"},
+        },
+        {
+            "id": "Q28421831",
+            "concepturi": WD + "Q28421831",
+            "label": "Douglas Adams",
+            "display": {
+                "label": {"value": "Douglas Adams", "language": "en"},
+                "description": {
+                    "value": "American environmental engineer",
+                    "language": "en-gb",
+                },
+            },
+            "match": {"type": "label", "language": "en", "text": "Douglas Adams"},
+        },
+    ],
+    "property": [
+        {
+            "id": "P569",
+            "concepturi": WD + "P569",
+            "label": "date of birth",
+            "description": "date on which the subject was born",
+            "match": {"type": "label", "language": "en", "text": "date of birth"},
+        }
+    ],
+}
+
+
+def search_reply(params):
+    """wbsearchentities' reply to a search: its type's results, up to the
+    limit asked."""
+    results = SEARCH_RESULTS.get(params["type"], [])[: int(params["limit"])]
+    return {"searchinfo": {"search": params["search"]}, "search": results, "success": 1}
 
 
 class FakeResponse:
@@ -216,6 +270,8 @@ class FakeWikidata:
         self.sent.append(("GET", url, dict(params or {}), headers))
         if self.script:
             return self.script.pop(0)
+        if params.get("action") == "wbsearchentities":
+            return FakeResponse(search_reply(params))
         ids = params["ids"].split("|")
         props = params["props"]
         entities = {}
@@ -501,3 +557,67 @@ def test_sparql_queries_go_by_post_to_the_query_service():
     assert (method, url) == ("POST", "https://query.wikidata.org/sparql")
     assert headers["Accept"] == "application/sparql-results+json"
     assert "wd:Q5" in data["query"]
+
+
+def searches(fake):
+    return [params for method, _, params, _ in fake.sent if method == "GET"]
+
+
+def test_a_search_gives_stubs_best_first_from_one_request():
+    source, fake, _ = source_with()
+    found = source.search("Douglas Adams")
+    assert [stub.id for stub in found] == ["Q42", "Q28421831"]
+    assert found[0].label() == "Douglas Adams"
+    assert found[0].description() == "English writer"
+    # A description in the fallback language Wikidata chose is still found.
+    assert found[1].description() == "American environmental engineer"
+    assert found[1].types == ()  # not asked for
+    (params,) = searches(fake)
+    assert params["action"] == "wbsearchentities"
+    assert params["search"] == "Douglas Adams"
+    assert (params["language"], params["uselang"]) == ("en", "en")
+    assert (params["type"], params["limit"]) == ("item", "10")
+    assert params["maxlag"] == "5"  # the API's etiquette, as for every request
+
+
+def test_a_search_finds_properties_too():
+    source, _, _ = source_with()
+    (found,) = source.search("date of birth", type="property")
+    assert (found.id, found.label()) == ("P569", "date of birth")
+
+
+def test_a_search_asks_for_at_most_50_and_nothing_for_no_text():
+    source, fake, _ = source_with()
+    assert source.search("   ") == []
+    assert fake.sent == []
+    assert [stub.id for stub in source.search("Douglas Adams", limit=1)] == ["Q42"]
+    source.search("Douglas Adams", limit=500)
+    assert [params["limit"] for params in searches(fake)] == ["1", "50"]
+
+
+def test_a_search_gives_types_from_one_query_when_asked():
+    source, fake, _ = source_with()
+    found = source.search("Douglas Adams", types=True)
+    assert found[1].types == (wd("Q5"),)
+    assert sum(1 for method, *_ in fake.sent if method == "POST") == 1
+
+
+def test_a_search_is_kept_a_day_and_its_key_has_no_user_agent(tmp_path):
+    """Kept for max_age, so a search asked again within a day asks nothing;
+    and keyed by what's asked, never by who asks (a recorded search replays
+    for anyone)."""
+    cache = ResponseCache(tmp_path / "cache.sqlite")
+    source, fake, clock = source_with(cache=cache)
+    source._clock = lambda: clock["now"]
+    source.search("Douglas Adams")
+    source.search("Douglas Adams")
+    assert len(searches(fake)) == 1
+    other = WikidataSource(
+        user_agent="another-app/2.0 (someone@example.org)", cache=cache
+    )
+    other._clock = lambda: clock["now"]
+    other._api._session = lambda: pytest.fail("asked again")
+    assert [stub.id for stub in other.search("Douglas Adams")] == ["Q42", "Q28421831"]
+    clock["now"] += 86400 + 1  # a day on: asked again
+    source.search("Douglas Adams")
+    assert len(searches(fake)) == 2
