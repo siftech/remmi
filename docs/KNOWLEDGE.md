@@ -130,6 +130,9 @@ rows = wikidata.sparql("SELECT ?item WHERE { ?item wdt:P31 wd:Q5 } LIMIT 10")
 - **Stubs** take two requests per batch: labels and descriptions from the
   entity API, and types (best-rank P31 and P279) from one query-service query
   per 200 ids, since the API can't return only some properties' statements.
+  `WikidataSource(stub_types=False)` leaves the types out, so a pull asks the
+  entity API alone: for a reader that shows an entity's neighbors by their
+  labels. Its stubs are cached apart from typed ones.
 - **Properties** come with their labels and datatypes.
 - **`search(text, language="en", type="item", limit=10, types=False)`:**
   Wikidata's own search (`wbsearchentities`), one request: the entities

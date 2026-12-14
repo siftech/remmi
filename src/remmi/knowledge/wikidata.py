@@ -9,7 +9,8 @@
 Entities come from the entity API, 50 per request, with the parts and
 languages asked for. Stubs take two requests per batch: labels and
 descriptions from the entity API, types (P31 and P279, best rank) from one
-SPARQL query, since the API can't return only some properties' statements.
+SPARQL query (unless `stub_types=False`), since the API can't return only
+some properties' statements.
 Properties come with their labels and datatypes. Calendars and the Earth
 (as a coordinate's globe) are never fetched. A search (wbsearchentities)
 gives Stubs, best first, its replies kept for a day.
@@ -104,6 +105,7 @@ class WikidataSource(KnowledgeSource):
         max_wait: float = 120.0,
         api: str = API,
         query_service: str = QUERY_SERVICE,
+        stub_types: bool = True,
     ) -> None:
         if not user_agent or not user_agent.strip():
             raise ValueError(
@@ -113,6 +115,10 @@ class WikidataSource(KnowledgeSource):
         super().__init__(cache=cache, max_age=max_age)
         self.maxlag = maxlag
         self.retries = retries
+        # Stubs' types come from the query service; without them, a pull asks
+        # the entity API alone (a reader that shows neighbors by their labels
+        # needs nothing more).
+        self.stub_types = stub_types
         # One request at a time to the API, as Wikimedia asks of bots.
         self._api = ServiceClient(
             api,
@@ -173,7 +179,11 @@ class WikidataSource(KnowledgeSource):
         languages: Sequence[str],
     ) -> list[Stub]:
         found = self._get_entities(resources, languages, props="labels|descriptions")
-        types = self._types([Resource(ENTITY + raw["id"]) for raw in found])
+        types = (
+            self._types([Resource(ENTITY + raw["id"]) for raw in found])
+            if self.stub_types
+            else {}
+        )
         return [
             Stub(
                 Resource(ENTITY + raw["id"]),
@@ -302,6 +312,13 @@ class WikidataSource(KnowledgeSource):
             )
             for stub in found
         ]
+
+    def _key(self, kind: str, resource: Resource, languages: tuple[str, ...]) -> str:
+        """A cached item's key: a stub without its types is kept apart from
+        one with them, so neither is taken for the other."""
+        if kind == "stub" and not self.stub_types:
+            kind = "stub-untyped"
+        return super()._key(kind, resource, languages)
 
     def sparql(self, query: str) -> list[dict[str, Value]]:
         """A SPARQL query's rows from the query service, each {variable:

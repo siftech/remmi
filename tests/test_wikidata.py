@@ -621,3 +621,21 @@ def test_a_search_is_kept_a_day_and_its_key_has_no_user_agent(tmp_path):
     clock["now"] += 86400 + 1  # a day on: asked again
     source.search("Douglas Adams")
     assert len(searches(fake)) == 2
+
+
+def test_stubs_without_types_never_ask_the_query_service(tmp_path):
+    """stub_types=False: a pull's neighbors come from the entity API alone,
+    labeled and untyped, and are cached apart from typed stubs."""
+    cache = ResponseCache(tmp_path / "cache.sqlite")
+    source, fake, _ = source_with(cache=cache)
+    source.stub_types = False
+    pulled = source.pull(["Q42"])
+    assert not [method for method, *_ in fake.sent if method == "POST"]
+    stubs = list(pulled.stubs.values())
+    assert stubs and all(stub.types == () for stub in stubs)
+    assert any(stub.label() for stub in stubs)
+    typed, typed_fake, _ = source_with(cache=cache)
+    typed.pull(["Q42"])
+    assert any(
+        method == "POST" for method, *_ in typed_fake.sent
+    ), "a typed source doesn't take untyped stubs from the cache"

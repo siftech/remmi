@@ -8,6 +8,15 @@ break things, so such entries start with **Breaking:** and say what to change.
 
 ## Unreleased
 
+## 0.22.0 (2026-12-14)
+
+### Added
+
+- `WikidataSource(stub_types=False)`: stubs without their types, so a pull
+  asks the entity API alone and never the query service. For a reader that
+  shows an entity's neighbors by their labels. Its stubs are cached apart
+  from typed ones, so neither is taken for the other.
+
 ## 0.21.0 (2026-12-14)
 
 Wikidata can be searched.
