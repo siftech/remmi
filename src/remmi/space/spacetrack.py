@@ -36,6 +36,7 @@ from urllib.parse import quote
 import requests
 
 from ..client import ServiceClient, ServiceError
+from ..processes import PerProcess
 from .common import (
     COUNTRY,
     SITE,
@@ -62,7 +63,7 @@ MAX_AGES = {
 }
 
 
-class SpaceTrackClient(SatcatSource):
+class SpaceTrackClient(SatcatSource, PerProcess):
     """Space-Track's API (see the module's notes).
 
     identity, password: the account's. user_agent: your tool and how to
@@ -100,12 +101,19 @@ class SpaceTrackClient(SatcatSource):
             max_concurrent=1,
             label="Space-Track",
         )
+        self._start_process()
+        self._replies = TimedReplies(cache, self.name)
+
+    # This process's own: its session (its cookie is the login: a copy in
+    # another process logs in again), and the lock around logging in.
+    _per_process = ("_session", "_login_lock", "_logged_in")
+
+    def _start_process(self) -> None:
         # One session (its cookie is the login) for every thread.
         self._session = requests.Session()
         self._client._session = lambda: self._session
         self._login_lock = threading.Lock()
         self._logged_in = False
-        self._replies = TimedReplies(cache, self.name)
 
     def __repr__(self) -> str:  # never the password
         return (

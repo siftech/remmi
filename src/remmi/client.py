@@ -40,6 +40,8 @@ from urllib.parse import urlsplit
 
 import requests
 
+from .processes import PerProcess
+
 logger = logging.getLogger("remmi")
 
 # Refusals worth retrying: a timeout, too many requests, and gateway trouble.
@@ -161,7 +163,7 @@ def forget_hosts() -> None:
         _hosts.clear()
 
 
-class ServiceClient:
+class ServiceClient(PerProcess):
     """Requests to one service, with the machinery above.
 
     * base_url: requests' URLs are relative to it (a full URL also works).
@@ -182,6 +184,11 @@ class ServiceClient:
     * label: how errors name the service (default: the request's URL), e.g.
       "https://gateway/v1/chat/completions (llama-3)".
     """
+
+    # This process's own: a session per thread, the hosts it has given its
+    # politeness (another process has its own hosts), and any session-maker
+    # its owner put in place of _session (the owner puts it back).
+    _per_process = ("_local", "_adopted", "_session")
 
     def __init__(
         self,
@@ -219,8 +226,7 @@ class ServiceClient:
             self._headers[auth_header] = (
                 f"Bearer {api_key}" if auth_header == "Authorization" else api_key
             )
-        self._local = threading.local()  # one session per thread
-        self._adopted: dict[str, _Host] = {}  # hosts given this client's politeness
+        self._start_process()
         # Injectable for tests: how to wait (None: time.sleep, looked up when
         # waiting, so a test patching time.sleep is honored), the time, and
         # the jitter's randomness.
@@ -368,6 +374,10 @@ class ServiceClient:
         return self.request("POST", path, json=body, **options)
 
     # ----------------------------------------------------------- internals
+
+    def _start_process(self) -> None:
+        self._local = threading.local()  # one session per thread
+        self._adopted: dict[str, _Host] = {}  # hosts given this client's politeness
 
     def _session(self) -> Any:
         session = getattr(self._local, "session", None)

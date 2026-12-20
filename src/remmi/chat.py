@@ -36,6 +36,7 @@ from .parts import (
     message_parts,
     text_part,
 )
+from .processes import PerProcess
 
 __all__ = [
     "RETRYABLE",
@@ -215,7 +216,7 @@ class ThinkingSplitter:
         return text, ""
 
 
-class ChatClient:
+class ChatClient(PerProcess):
     """Streaming chat completions from one endpoint and model.
 
     * auth_header: "Authorization" sends `Bearer <key>` (the OpenAI
@@ -230,6 +231,10 @@ class ChatClient:
     * include_usage: ask for token counts at the end of each stream
       (stream_options); off by default, as some servers reject it.
     """
+
+    # This process's own: a session per thread, and the ServiceClient
+    # sending through them.
+    _per_process = ("_local", "_service")
 
     def __init__(
         self,
@@ -263,13 +268,16 @@ class ChatClient:
             )
         else:
             logger.warning("ChatClient for %s has no API key", self.url)
-        self._local = threading.local()  # one session per thread (see _session)
-        # The shared machinery, sending through this client's own sessions.
-        self._service = ServiceClient(label=f"{self.url} ({model})")
-        self._service._session = lambda: self._session()
+        self._start_process()
 
     def __repr__(self) -> str:  # never shows the key
         return f"ChatClient({self.url!r}, model={self.model!r})"
+
+    def _start_process(self) -> None:
+        self._local = threading.local()  # one session per thread (see _session)
+        # The shared machinery, sending through this client's own sessions.
+        self._service = ServiceClient(label=f"{self.url} ({self.model})")
+        self._service._session = lambda: self._session()
 
     def _session(self) -> Any:
         """This thread's session. Connection pools are thread-safe, but a

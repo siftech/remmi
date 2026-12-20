@@ -9,9 +9,10 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from .client import ServiceError
+from .processes import PerProcess
 
 
-class RobotsRules:
+class RobotsRules(PerProcess):
     """Whether a site's robots.txt lets a User-Agent fetch a URL. Each host's
     robots.txt is read once, through the given ServiceClient (so it's paced
     like every other request to that host); a host without one, or whose
@@ -21,6 +22,11 @@ class RobotsRules:
         self.client = client
         self.user_agent = user_agent
         self._rules: dict[str, urllib.robotparser.RobotFileParser | None] = {}
+        self._start_process()
+
+    _per_process = ("_lock",)  # this process's own
+
+    def _start_process(self) -> None:
         self._lock = threading.Lock()
 
     def allowed(self, url: str) -> bool:

@@ -40,6 +40,7 @@ from typing import Any
 
 from . import __version__
 from .client import ServiceClient, ServiceError
+from .processes import PerProcess
 
 logger = logging.getLogger("remmi")
 
@@ -145,7 +146,7 @@ class Task:
 Outcome = ToolResult | InputRequired | Task
 
 
-class McpClient:
+class McpClient(PerProcess):
     """Requests to one MCP server, over Streamable HTTP.
 
     url: the server's MCP endpoint. client_name, client_version: how the
@@ -189,9 +190,16 @@ class McpClient:
             retries=retries,
             label=label or f"{url} (MCP)",
         )
+        self._tools: dict[str, Tool] = {}  # by name, for Mcp-Param-* headers
+        self._start_process()
+
+    # This process's own: its lock, and its request ids (another process
+    # numbers its own requests).
+    _per_process = ("_lock", "_ids")
+
+    def _start_process(self) -> None:
         self._ids = itertools.count(1)
         self._lock = threading.Lock()
-        self._tools: dict[str, Tool] = {}  # by name, for Mcp-Param-* headers
 
     def __repr__(self) -> str:  # never shows a key
         return f"McpClient({self.url!r})"

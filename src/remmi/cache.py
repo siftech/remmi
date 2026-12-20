@@ -42,6 +42,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from .processes import PerProcess
+
 logger = logging.getLogger("remmi")
 
 DEFAULT_MAX_SIZE = 2_000_000_000  # bytes, of stored replies
@@ -129,7 +131,7 @@ class CacheStats:
         return text
 
 
-class ResponseCache:
+class ResponseCache(PerProcess):
     """Replies by request, in one SQLite file (see the module's notes).
 
     path: the file (default: <project>/.cache/remmi/responses.sqlite).
@@ -159,10 +161,16 @@ class ResponseCache:
         self.max_age_days = max_age_days
         self.hits = 0
         self.misses = 0
-        self._local = threading.local()
         self._stores = 0
-        self._lock = threading.Lock()
+        self._start_process()
         self._clock = time.time  # injectable, for tests
+
+    # This process's own: a connection per thread, and the lock for counts.
+    _per_process = ("_local", "_lock")
+
+    def _start_process(self) -> None:
+        self._local = threading.local()  # a connection per thread
+        self._lock = threading.Lock()
 
     def __repr__(self) -> str:
         return f"ResponseCache({str(self.path)!r}, version={self.version!r})"

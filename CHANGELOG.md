@@ -8,6 +8,19 @@ break things, so such entries start with **Breaking:** and say what to change.
 
 ## Unreleased
 
+## 0.23.0 (2026-12-20)
+
+### Added
+
+- remmi's clients can be copied into another process (pickled: a
+  background job, a worker a server spawns), each copy starting with its
+  own sessions, locks, and connections: `ResponseCache`, `ServiceClient`,
+  `ChatClient`, `McpClient`, `RobotsRules`, and `SpaceTrackClient` (whose
+  copy logs in again). Settings, addresses, keys, and the cache's file come
+  along; a cache's copy reopens the same file. `remmi.processes.PerProcess`
+  is the pattern, for clients of your own: name the attributes that are the
+  process's own in `_per_process`, and make them in `_start_process`.
+
 ## 0.22.0 (2026-12-14)
 
 ### Added
